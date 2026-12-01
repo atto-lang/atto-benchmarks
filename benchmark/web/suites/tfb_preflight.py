@@ -3,6 +3,8 @@
 import argparse
 import http.client
 import json
+import io
+import socket
 import unittest
 from email.utils import parsedate_to_datetime
 
@@ -66,6 +68,65 @@ def check(path, status, headers, body, count=None):
     else:
         raise ValueError("unsupported path")
 
+# HTTPResponse normally owns a per-response buffered file. Retain one stream
+# across pipelined responses so read-ahead cannot discard the next response.
+class SharedResponseStream:
+    def __init__(self, stream):
+        self.stream = stream
+
+    def makefile(self, *args, **kwargs):
+        return self
+
+    def read(self, size=-1):
+        return self.stream.read(size)
+
+    def readline(self, size=-1):
+        return self.stream.readline(size)
+
+    def close(self):
+        pass
+
+def response_headers(response):
+    headers = {}
+    for name, value in response.getheaders():
+        name = name.lower()
+        if name in {"content-length", "transfer-encoding", "content-type",
+                    "content-encoding", "server", "date"}:
+            require(name not in headers, "duplicate response header")
+        headers[name] = value
+    return headers
+
+def read_pipeline(stream, paths):
+    shared = SharedResponseStream(stream)
+    for index, path in enumerate(paths):
+        response = http.client.HTTPResponse(shared, method="GET")
+        try:
+            response.begin()
+            require(response.version == 11, "HTTP/1.1 required")
+            require(not response.will_close or index == len(paths)-1,
+                    "premature pipeline close")
+            headers = response_headers(response)
+            require(response.length is not None or response.chunked,
+                    "pipeline requires self-delimiting response")
+            body = response.read(LIMIT + 1)
+            check(path, response.status, headers, body)
+            require(response.isclosed(), "incomplete pipeline response")
+        finally:
+            response.close()
+
+def pipeline(port):
+    paths = ["/plaintext", "/json"] * 8
+    # Only ordinary benchmark GETs on the explicitly local test server.
+    requests = "".join(
+        f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+        "Accept-Encoding: identity\r\n\r\n" for path in paths
+    ).encode("ascii")
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+        connection.sendall(requests)
+        with connection.makefile("rb") as stream:
+            read_pipeline(stream, paths)
+    print(f"PASS {len(paths)} ordered pipelined responses; not upstream admission")
+
 def probe(port, database):
     cases = [("/plaintext", None), ("/json", None)] * 8
     if database:
@@ -85,13 +146,7 @@ def probe(port, database):
             require(conn.sock is original_socket, "connection was not reused")
             conn.request("GET", path, headers={"Accept-Encoding": "identity"})
             response = conn.getresponse()
-            headers = {}
-            for name, value in response.getheaders():
-                name = name.lower()
-                if name in {"content-length", "transfer-encoding", "content-type",
-                            "content-encoding", "server", "date"}:
-                    require(name not in headers, "duplicate response header")
-                headers[name] = value
+            headers = response_headers(response)
             body = response.read(LIMIT + 1)
             check(path, response.status, headers, body, count)
             require(conn.sock is original_socket and not response.will_close,
@@ -114,6 +169,20 @@ class Controls(unittest.TestCase):
         self.response("/db", b'{"id":1,"randomNumber":10000}')
         for n in (1, 20, 500):
             self.response("/queries", json.dumps([{"id": 1, "randomNumber": 2}]*n).encode(), n)
+
+    def test_pipeline(self):
+        def wire(body, media, connection="keep-alive"):
+            return (f"HTTP/1.1 200 OK\r\nServer: test\r\n"
+                    f"Date: Tue, 01 Dec 2026 12:00:00 GMT\r\n"
+                    f"Content-Type: {media}\r\nContent-Length: {len(body)}\r\n"
+                    f"Connection: {connection}\r\n\r\n").encode() + body
+        plain = wire(b"Hello, World!", "text/plain")
+        js = wire(b'{"message":"Hello, World!"}', "application/json")
+        read_pipeline(io.BytesIO((plain + js)*8), ["/plaintext", "/json"]*8)
+        for content in (js+plain, plain+js[:-1], plain+plain,
+                        wire(b"Hello, World!", "text/plain", "close")+js):
+            with self.assertRaises((ValueError, http.client.HTTPException)):
+                read_pipeline(io.BytesIO(content), ["/plaintext", "/json"])
 
     def test_invalid(self):
         cases = [
@@ -149,3 +218,4 @@ if __name__ == "__main__":
     else:
         require(1 <= args.port <= 65535, "invalid port")
         probe(args.port, args.database)
+        pipeline(args.port)
