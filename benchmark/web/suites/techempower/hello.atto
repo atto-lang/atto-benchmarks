@@ -7,6 +7,8 @@ import class JsonValue from "alloc/json";
 define actor TechEmpowerWorker as
   receive(ActorMail<String> mail): void {
     val exchange = http.claim(mail.value);
+    // TechEmpower requires a Server header; Date is supplied by the HTTP transport.
+    exchange.set_header("Server", "Atto");
     if exchange.method != "GET"; then
       await exchange.respond(405, "text/plain", "GET required");
     else
