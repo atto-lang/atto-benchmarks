@@ -11,7 +11,7 @@ admission, official Axum harness and diagnostics remain authoritative for that s
 
 ## TechEmpower
 
-Use the archived upstream suite at a reviewed commit (not a floating branch).
+Pin the archived upstream suite at commit `57d92fbec6f8fd7431bc77326dd0484e60c96e20` (tree verification still required).
 See https://github.com/TechEmpower/FrameworkBenchmarks/wiki/Project-Information-Framework-Tests-Overview.
 Implement the Atto adapter as a normal upstream framework entry and run upstream
 validation for each test before timing. Proposed endpoints:
@@ -40,10 +40,7 @@ verification docs before selecting flags. No adapter is registered by this PR.
 ## Observability Benchmarking
 
 Methodology: https://george-c-odes.github.io/Observability-Benchmarking/docs/benchmarking
-Use the pinned source's real cache semantics, key selection, warmup and endpoint
-contract (not merely a constant response). Documented cache: capacity 10,000,
-1,000 prewarmed entries, no expiration. Vert.x reactive is the initial comparator;
-use the corresponding reactive endpoint verified in the pinned source. Match
+Pin upstream commit `b422018e8b63d09a719f57418081d57ef470f718` (tree verification still required). The Vert.x `CacheProvider` prepopulates ALL configured entries in descending order and uses one-day expiry after write; `ServiceConfig` defaults to 50,000 (Compose overrides must be recorded). `HelloService` reads hot key `1`. `HelloRoutes` returns a JSON string with framework-specific prefix, exposes `/ready` with `UP`, increments a request counter, and supports nonblocking `sleep` seconds plus optional `log`. Do not replace the cache lookup with a constant. Match the resolved Compose configuration rather than stale prose. Match
 2 vCPU / 2 GB limits, Docker network, keep-alive, no TLS, and the upstream
 wrk2 load profiles. Capture OpenTelemetry metrics, logs and traces plus profiling
 via the same Grafana stack. Use the source configuration rather than conflicting
@@ -53,7 +50,7 @@ Register the Atto service in upstream Compose and benchmark-target configuration
 Verify cache behavior and telemetry at collection boundaries, then use the
 upstream orchestration and load generator. Record actual offered/achieved rate,
 latency distribution, errors, CPU, peak RSS, image size and startup time.
-The upstream service is not yet registered and the telemetry parity gate remains open.
+The upstream service is not yet registered and the telemetry parity gate remains open. The loopback response probe checks independently expected framework-specific JSON strings and readiness; it cannot certify cache operations, expiry, optional parameters or telemetry.
 
 ## SharkBench
 
