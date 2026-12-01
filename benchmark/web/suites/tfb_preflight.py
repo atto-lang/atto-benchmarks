@@ -67,15 +67,22 @@ def check(path, status, headers, body, count=None):
         raise ValueError("unsupported path")
 
 def probe(port, database):
-    cases = [("/plaintext", None), ("/json", None)]
+    cases = [("/plaintext", None), ("/json", None)] * 8
     if database:
         cases.extend([("/db", None), ("/queries", 1),
                       ("/queries?queries=invalid", 1), ("/queries?queries=0", 1),
                       ("/queries?queries=1", 1), ("/queries?queries=20", 20),
                       ("/queries?queries=501", 500)])
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    started = False
+    original_socket = None
     try:
         for path, count in cases:
+            if conn.sock is None and path == cases[0][0] and not started:
+                conn.connect()
+                original_socket = conn.sock
+                started = True
+            require(conn.sock is original_socket, "connection was not reused")
             conn.request("GET", path, headers={"Accept-Encoding": "identity"})
             response = conn.getresponse()
             headers = {}
@@ -87,6 +94,8 @@ def probe(port, database):
                 headers[name] = value
             body = response.read(LIMIT + 1)
             check(path, response.status, headers, body, count)
+            require(conn.sock is original_socket and not response.will_close,
+                    "server closed persistent HTTP connection")
     finally:
         conn.close()
     print(f"PASS {len(cases)} HTTP response checks; not upstream admission")
