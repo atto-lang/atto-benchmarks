@@ -18,7 +18,7 @@ export const cases = Object.freeze([
   source: `pub fnc main(): int { return ${expr}; }\n`})));
 
 function invoke(executable, args, cwd, deadline) {
-  const remaining = deadline - Date.now();
+  const remaining = Number((deadline - process.hrtime.bigint()) / 1000000n);
   if (remaining <= 0) throw Error('pilot time budget exhausted');
   const start = process.hrtime.bigint();
   const r = spawnSync(executable, args, {cwd, shell:false, timeout:Math.min(15000, remaining),
@@ -50,7 +50,7 @@ export function run_pilot(mode, executable, {count, seed = 1, budget_ms = 300000
     throw Error('invalid pilot time budget');
   const workload = count === undefined ? cases : generate_corpus(count, seed, { exit_safe: true }).map(f =>
     ({id:f.path.slice(0,-5), source:f.source, expected:f.expected}));
-  const deadline = Date.now() + budget_ms;
+  const deadline = process.hrtime.bigint() + BigInt(budget_ms) * 1000000n;
   const root = mkdtempSync(join(tmpdir(),'atto-scalar-'));
   const results = [];
   try {
@@ -72,7 +72,9 @@ export function run_pilot(mode, executable, {count, seed = 1, budget_ms = 300000
         actual = c.expected;
       } else {
         compile = invoke(executable,[source,'-o',artifact],root,deadline);
-        if (compile.status !== 0 || !lstatSync(artifact).isFile()) throw Error(c.id+': native compiler failed');
+        if (compile.status !== 0) throw Error(c.id+': native compiler failed');
+        const stat = lstatSync(artifact);
+        if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw Error(c.id+': invalid native artifact size or type');
         const bytes = readFileSync(artifact);
         if (bytes.length < 64 || !bytes.subarray(0,4).equals(Buffer.from([127,69,76,70])) || bytes[4] !== 2) throw Error(c.id+': missing ELF64');
         artifact_digest = sha256(bytes);
@@ -83,6 +85,8 @@ export function run_pilot(mode, executable, {count, seed = 1, budget_ms = 300000
       if (actual !== c.expected || readFileSync(source,'utf8') !== c.source) throw Error(c.id+': result or source mismatch');
       results.push({id:c.id,source_digest:sha256(c.source),expected:c.expected,actual,artifact_digest,
         compile_elapsed_ns:compile?.elapsed_ns??null,guest_elapsed_ns:guest.elapsed_ns});
+      rmSync(source);
+      if (mode !== 'java') rmSync(artifact);
     }
     return {mode,scope:'local_scalar_pilot',workload:count === undefined ? 'fixed' : 'generated', seed:count === undefined ? null : seed, case_count:workload.length, authenticated:false,performance_comparable:false,results};
   } finally { rmSync(root,{recursive:true,force:true}); }
