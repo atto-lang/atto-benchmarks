@@ -1,11 +1,12 @@
 //! Synthetic independent scalar files: not a connected module graph yet.
+//! Return values stay in 0..=98 for exact comparison with native process exit status.
 //! rustc --edition=2021 tools/migration_corpus.rs -o migration-corpus
 //! ./migration-corpus NEW_DIRECTORY 100
 use std::{fs, io, path::Path};
 
 fn fixture(index: u32) -> (String, String, u32) {
-    let left = (index.wrapping_mul(17).wrapping_add(3)) % 1000;
-    let right = (index.wrapping_mul(31).wrapping_add(7)) % 1000;
+    let left = (index.wrapping_mul(17).wrapping_add(3)) % 50;
+    let right = (index.wrapping_mul(31).wrapping_add(7)) % 50;
     (format!("case-{index:05}.atto"),
      format!("pub fnc main(): int {{ return {left} + {right}; }}\n"),
      left + right)
@@ -41,6 +42,6 @@ fn deterministic_names_and_values() {
     assert_eq!(fixture(0), ("case-00000.atto".into(), "pub fnc main(): int { return 3 + 7; }\n".into(), 10));
     let names: std::collections::BTreeSet<_> = (0..10000).map(|i| fixture(i).0).collect();
     assert_eq!(names.len(), 10000);
-    assert_eq!(fixture(9999), fixture(9999));
-    assert!((0..10000).all(|i| fixture(i).2 <= 1998));
+    assert_eq!(fixture(9999).2, (9999 * 17 + 3) % 50 + (9999 * 31 + 7) % 50);
+    assert!((0..10000).all(|i| fixture(i).2 <= 98));
 }
