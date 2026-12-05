@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, lstatSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { generate_corpus } from './scalar-corpus.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export const cases = Object.freeze([
@@ -16,9 +17,11 @@ export const cases = Object.freeze([
 ].map(([id, expr, expected]) => Object.freeze({id, expected,
   source: `pub fnc main(): int { return ${expr}; }\n`})));
 
-function invoke(executable, args, cwd) {
+function invoke(executable, args, cwd, deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw Error('pilot time budget exhausted');
   const start = process.hrtime.bigint();
-  const r = spawnSync(executable, args, {cwd, shell:false, timeout:15000,
+  const r = spawnSync(executable, args, {cwd, shell:false, timeout:Math.min(15000, remaining),
     maxBuffer:4*1024*1024, killSignal:'SIGKILL', stdio:['ignore','pipe','pipe']});
   if (r.error || r.signal || !Number.isInteger(r.status))
     throw Error(`process did not complete: ${r.error?.code ?? r.signal ?? 'unknown'}`);
@@ -41,34 +44,39 @@ process.stdout.write(String(value));`;
 // Only locally trusted, previously built compiler executables. This is not a sandbox.
 // Timings are diagnostic only: native link, Wasm emission, and Java launcher
 // execution are not equivalent compiler phases. No RSS or provenance is inferred.
-export function run_pilot(mode, executable) {
+export function run_pilot(mode, executable, {count, seed = 1, budget_ms = 300000} = {}) {
   if (!['java','rust-wasm','llvm-native'].includes(mode) || typeof executable !== 'string' || !isAbsolute(executable)) throw Error('mode and absolute executable required');
+  if (!Number.isSafeInteger(budget_ms) || budget_ms < 1 || budget_ms > 3600000)
+    throw Error('invalid pilot time budget');
+  const workload = count === undefined ? cases : generate_corpus(count, seed, { exit_safe: true }).map(f =>
+    ({id:f.path.slice(0,-5), source:f.source, expected:f.expected}));
+  const deadline = Date.now() + budget_ms;
   const root = mkdtempSync(join(tmpdir(),'atto-scalar-'));
   const results = [];
   try {
-    for (const c of cases) {
+    for (const c of workload) {
       const source = join(root,c.id+'.atto'), artifact = join(root,c.id+'.exe');
       writeFileSync(source,c.source,{flag:'wx'});
       let compile = null, guest, artifact_digest = null, actual;
       if (mode === 'java') {
-        guest = invoke(executable,[source],root);
+        guest = invoke(executable,[source],root,deadline);
         actual = guest.status;
         if (guest.stdout.length || guest.stderr.length) throw Error(c.id+': unexpected launcher output');
       } else if (mode === 'rust-wasm') {
-        compile = invoke(executable,[source],root);
+        compile = invoke(executable,[source],root,deadline);
         if (compile.status !== 0 || compile.stderr.length || !WebAssembly.validate(compile.stdout)) throw Error(c.id+': invalid Wasm compiler output');
         writeFileSync(artifact,compile.stdout,{flag:'wx'});
         artifact_digest = sha256(compile.stdout);
-        guest = invoke(process.execPath,['-e',wasmRunner,artifact],root);
+        guest = invoke(process.execPath,['-e',wasmRunner,artifact],root,deadline);
         if (guest.status !== 0 || guest.stderr.length || guest.stdout.toString() !== String(c.expected)) throw Error(c.id+': Wasm guest mismatch');
         actual = c.expected;
       } else {
-        compile = invoke(executable,[source,'-o',artifact],root);
+        compile = invoke(executable,[source,'-o',artifact],root,deadline);
         if (compile.status !== 0 || !lstatSync(artifact).isFile()) throw Error(c.id+': native compiler failed');
         const bytes = readFileSync(artifact);
         if (bytes.length < 64 || !bytes.subarray(0,4).equals(Buffer.from([127,69,76,70])) || bytes[4] !== 2) throw Error(c.id+': missing ELF64');
         artifact_digest = sha256(bytes);
-        guest = invoke(artifact,[],root);
+        guest = invoke(artifact,[],root,deadline);
         actual = guest.status;
         if (guest.stdout.length || guest.stderr.length) throw Error(c.id+': unexpected native guest output');
       }
@@ -76,10 +84,11 @@ export function run_pilot(mode, executable) {
       results.push({id:c.id,source_digest:sha256(c.source),expected:c.expected,actual,artifact_digest,
         compile_elapsed_ns:compile?.elapsed_ns??null,guest_elapsed_ns:guest.elapsed_ns});
     }
-    return {mode,scope:'local_scalar_pilot',authenticated:false,performance_comparable:false,results};
+    return {mode,scope:'local_scalar_pilot',workload:count === undefined ? 'fixed' : 'generated', seed:count === undefined ? null : seed, case_count:workload.length, authenticated:false,performance_comparable:false,results};
   } finally { rmSync(root,{recursive:true,force:true}); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 4) throw Error('usage: node scalar-pilot.mjs MODE ABSOLUTE_EXECUTABLE');
-  console.log(JSON.stringify(run_pilot(process.argv[2],process.argv[3]),null,2));
+  if (![4,6,7].includes(process.argv.length)) throw Error('usage: node scalar-pilot.mjs MODE ABSOLUTE_EXECUTABLE [COUNT SEED [BUDGET_MS]]');
+  const options = process.argv.length === 4 ? {} : {count:Number(process.argv[4]),seed:Number(process.argv[5]),budget_ms:process.argv[6] === undefined ? 300000 : Number(process.argv[6])};
+  console.log(JSON.stringify(run_pilot(process.argv[2],process.argv[3],options),null,2));
 }
