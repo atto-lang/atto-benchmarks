@@ -20,3 +20,4 @@ jobs:
           node --test benchmark/compiler/receipt.test.mjs benchmark/compiler/measure.test.mjs
           node benchmark/compiler/scalar-corpus.test.mjs
           node benchmark/compiler/cgroup-receipt.test.mjs
+          bash benchmark/compiler/run-negative-pilot.test.sh
