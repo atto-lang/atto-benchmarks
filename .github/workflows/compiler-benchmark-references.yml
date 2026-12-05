@@ -20,5 +20,6 @@ jobs:
           node --test benchmark/compiler/receipt.test.mjs benchmark/compiler/measure.test.mjs benchmark/compiler/scalar-pilot.test.mjs benchmark/compiler/reconcile.test.mjs benchmark/compiler/parallel-pilot.test.mjs
           node benchmark/compiler/scalar-corpus.test.mjs
           node benchmark/compiler/module-graph.test.mjs
+          node benchmark/compiler/parallel-agreement.test.mjs
           node benchmark/compiler/cgroup-receipt.test.mjs
           bash benchmark/compiler/run-negative-pilot.test.sh
