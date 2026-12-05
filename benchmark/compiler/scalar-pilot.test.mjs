@@ -20,3 +20,25 @@ test('missing or failing process cannot pass',()=>{
   assert.throws(()=>run_pilot('java','/nonexistent/atto-pilot-compiler'));
   assert.throws(()=>run_pilot('java','/bin/false'));
 });
+
+test('seeded workload preserves complete exit-safe expectations', async () => {
+  const {generate_corpus} = await import('./scalar-corpus.mjs');
+  for (const count of [100,1000,10000]) {
+    const rows=generate_corpus(count,42,{exit_safe:true});
+    assert.equal(rows.length,count);
+    assert.equal(new Set(rows.map(x=>x.path)).size,count);
+    assert.deepEqual(rows,generate_corpus(count,42,{exit_safe:true}));
+    for (const row of rows) {
+      const match=/return \((\d+) \+ (\d+)\) \* (\d+);/.exec(row.source);
+      assert.ok(match);
+      assert.equal(row.expected,(Number(match[1])+Number(match[2]))*Number(match[3]));
+      assert.ok(row.expected>=0 && row.expected<=120);
+    }
+  }
+});
+test('generated runner fails closed for invalid sizes, seeds and budgets',()=>{
+  for (const options of [{count:0},{count:10001},{count:1,seed:0},{count:1,budget_ms:0},{count:1,budget_ms:3600001}])
+    assert.throws(()=>run_pilot('java','/bin/true',options));
+  assert.throws(()=>run_pilot('java','/bin/true',{count:100,seed:42}));
+  assert.throws(()=>run_pilot('java','/bin/true',{count:100,seed:42,budget_ms:1}));
+});
