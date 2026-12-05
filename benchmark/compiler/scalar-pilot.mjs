@@ -44,12 +44,16 @@ process.stdout.write(String(value));`;
 // Only locally trusted, previously built compiler executables. This is not a sandbox.
 // Timings are diagnostic only: native link, Wasm emission, and Java launcher
 // execution are not equivalent compiler phases. No RSS or provenance is inferred.
-export function run_pilot(mode, executable, {count, seed = 1, budget_ms = 300000} = {}) {
+export function run_pilot(mode, executable, {count, seed = 1, budget_ms = 300000, shard_index = 0, shard_count = 1} = {}) {
   if (!['java','rust-wasm','llvm-native'].includes(mode) || typeof executable !== 'string' || !isAbsolute(executable)) throw Error('mode and absolute executable required');
   if (!Number.isSafeInteger(budget_ms) || budget_ms < 1 || budget_ms > 3600000)
     throw Error('invalid pilot time budget');
-  const workload = count === undefined ? cases : generate_corpus(count, seed, { exit_safe: true }).map(f =>
+  const all_cases = count === undefined ? cases : generate_corpus(count, seed, { exit_safe: true }).map(f =>
     ({id:f.path.slice(0,-5), source:f.source, expected:f.expected}));
+  if (!Number.isInteger(shard_count) || shard_count < 1 || shard_count > 8 ||
+      !Number.isInteger(shard_index) || shard_index < 0 || shard_index >= shard_count ||
+      shard_count > all_cases.length) throw Error('invalid shard');
+  const workload = all_cases.filter((_, i) => i % shard_count === shard_index);
   const deadline = process.hrtime.bigint() + BigInt(budget_ms) * 1000000n;
   const root = mkdtempSync(join(tmpdir(),'atto-scalar-'));
   const results = [];
@@ -88,7 +92,7 @@ export function run_pilot(mode, executable, {count, seed = 1, budget_ms = 300000
       rmSync(source);
       if (mode !== 'java') rmSync(artifact);
     }
-    return {mode,scope:'local_scalar_pilot',workload:count === undefined ? 'fixed' : 'generated', seed:count === undefined ? null : seed, case_count:workload.length, authenticated:false,performance_comparable:false,results};
+    return {mode,scope:'local_scalar_pilot',workload:count === undefined ? 'fixed' : 'generated', seed:count === undefined ? null : seed, case_count:workload.length, ...(shard_count===1 ? {} : {shard_index,shard_count}), authenticated:false,performance_comparable:false,results};
   } finally { rmSync(root,{recursive:true,force:true}); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
