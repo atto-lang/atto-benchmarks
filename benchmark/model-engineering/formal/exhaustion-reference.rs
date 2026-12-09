@@ -22,7 +22,7 @@ fn main() {
         for op in OPS {
             checks+=1;
             let r=step(a,op);
-            admitted+=usize::from(r.is_some());
+            if r.is_some() { admitted+=1; }
             let b=r.unwrap_or(a);
             assert!(b.epoch>=a.epoch && b.epoch<=2 && b.serial>=a.serial && b.serial<=3);
             assert!(b.cache.is_none() || b.cache==Some(b.epoch));
